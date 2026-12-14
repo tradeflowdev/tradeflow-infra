@@ -65,6 +65,23 @@ class SecretPreparationTests(unittest.TestCase):
             self.assertEqual(prepare.sync_secret(resource), '변경 없음')
             self.assertEqual(run.call_count, 1)
 
+    def test_master_key_missing_or_invalid_is_never_recreated(self):
+        """암호화 키가 없거나 손상됐으면 기존 암호문 복구를 위해 덮어쓰지 않고 중단합니다."""
+        with tempfile.TemporaryDirectory() as directory:
+            identity = Path(directory)
+            path = identity / '.secrets/upbit-master.key'
+            path.parent.mkdir()
+            with patch.object(prepare, 'IDENTITY_DIR', identity):
+                with self.assertRaises(OSError):
+                    prepare.load_encryption_file()
+                self.assertFalse(path.exists())
+                path.write_bytes(b'invalid')
+                with self.assertRaises(ValueError):
+                    prepare.load_encryption_file()
+                self.assertEqual(path.read_bytes(), b'invalid')
+                path.write_bytes(b'x' * 32)
+                self.assertEqual(prepare.load_encryption_file(), {'upbit-master.key': b'x' * 32})
+
     def test_update_preserves_metadata_and_removes_old_secret_copy(self):
         """갱신 시 동시성 정보는 유지하고 과거 apply annotation의 비밀값 사본은 제거합니다."""
         desired = prepare.secret_resource('identity-env-secret', {'EXAMPLE': 'new-test-only'})

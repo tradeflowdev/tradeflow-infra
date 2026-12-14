@@ -188,6 +188,11 @@ bash local/prepare-kind-secrets.sh
 | `postgres-env-secret` | `local/.env`에서 관리자 이름·기본 DB·비밀번호 9개만 선택 |
 | `identity-env-secret` | 같은 `.env`의 Identity 비밀번호로 `postgres:5432/tradeflow_identity` 접속 URL 생성. 다른 계정 비밀번호는 전달하지 않음 |
 | `identity-jwt-secret` | `tradeflow-identity/.secrets/`의 개인키·공개키 PEM 파일 |
+| `identity-encryption-secret` | `tradeflow-identity/.secrets/upbit-master.key`의 로컬 마스터 키 |
+
+최초 한 번 `python3 ../tradeflow-identity/scripts/generate-local-master-key.py`로 로컬 마스터 키를 생성한 뒤 Secret 준비 명령을 실행합니다. 기존 키는 덮어쓰지 않습니다. Secret 준비 스크립트는 마스터 키가 없거나 길이가 잘못되면 중단하며 자동 재생성하지 않습니다. 키를 잃거나 교체하면 기존 Upbit 암호문을 복원할 수 없습니다.
+
+Identity의 로컬 Helm values는 `identity-jwt-secret`과 `identity-encryption-secret` 파일을 projected 볼륨 하나로 모아 `/app/.secrets`에 읽기 전용으로 연결합니다. 파일 이름은 서로 중복되지 않아야 합니다. `TRADEFLOW_IDENTITY_LOCAL_MASTER_KEY_PATH`에는 원문 대신 파일 경로만 전달합니다. 이 방식은 로컬 전용이며 운영은 KMS를 사용합니다.
 
 JWT 두 파일이 모두 없으면 기존 키 생성 스크립트로 한 번 생성합니다. 기존 파일은 덮어쓰지 않으며, 한 파일만 있거나 키 쌍이 다르면 중단합니다. Secret의 값은 명령 인자·임시 YAML·로그에 출력하지 않고 `kubectl`의 표준 입력으로 전달합니다. 값이 같으면 Kubernetes 리소스도 변경하지 않습니다. Helm Chart는 이 Secret의 이름만 참조합니다.
 
@@ -235,7 +240,7 @@ helm upgrade --install identity ./charts/app \
   --wait --timeout 180s
 ```
 
-Identity 로컬 values의 `migration.enabled: true`로 배포 전 `identity-migration` Job을 실행합니다. API와 같은 이미지·환경변수·Secret·PEM을 사용하되 실행 명령은 `alembic upgrade head`입니다. Helm의 `pre-install,pre-upgrade` hook이므로 Job 성공 후에 앱 리소스를 설치·갱신하고, 실패하면 해당 배포를 중단합니다. 현재 DB는 `0002 (head)`여서 재실행해도 추가 테이블 변경은 없습니다. models.py 수정만으로 새 마이그레이션이 자동 생성되지는 않습니다.
+Identity 로컬 values의 `migration.enabled: true`로 배포 전 `identity-migration` Job을 실행합니다. API와 같은 이미지·환경변수·Secret·키 파일을 사용하되 실행 명령은 `alembic upgrade head`입니다. Helm의 `pre-install,pre-upgrade` hook이므로 Job 성공 후에 앱 리소스를 설치·갱신하고, 실패하면 해당 배포를 중단합니다. 현재 DB는 `0003 (head)`이며 회원·Refresh Token·Upbit 암호화 키 저장 테이블이 있습니다. 새 이력이 없다면 재실행해도 추가 테이블 변경은 없습니다. models.py 수정만으로 새 마이그레이션이 자동 생성되지는 않습니다.
 
 Job은 `restartPolicy: Never`, `backoffLimit: 0`으로 자동 반복하지 않습니다. 성공·실패 결과는 확인할 수 있도록 남기고, 다음 설치·업그레이드 때 이전 Job을 삭제한 뒤 새로 생성합니다. 앱 Service가 이 작업 Pod에 요청을 보내지 않도록 API Pod와 같은 selector 라벨을 붙이지 않습니다. DB·Secret은 이 pre-hook 실행 전에 준비되어 있어야 합니다.
 

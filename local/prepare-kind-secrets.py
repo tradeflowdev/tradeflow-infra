@@ -94,6 +94,15 @@ def secret_resource(name: str, values: dict[str, str | bytes]) -> dict:
     }
 
 
+def load_encryption_file() -> dict[str, bytes]:
+    """기존 로컬 마스터 키만 읽습니다. 유실된 키를 자동 재생성하지 않습니다."""
+    path = IDENTITY_DIR / ".secrets/upbit-master.key"
+    key = path.read_bytes()
+    if len(key) != 32:
+        raise ValueError("로컬 마스터 키는 32바이트여야 합니다.")
+    return {"upbit-master.key": key}
+
+
 def sync_secret(resource: dict) -> str:
     """기존 메타데이터를 유지하며 Secret 값만 갱신합니다. 같은 값이면 변경하지 않습니다."""
     kubectl = ["kubectl", "--context", CONTEXT, "-n", NAMESPACE]
@@ -116,17 +125,19 @@ def sync_secret(resource: dict) -> str:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="로컬 .env·PEM으로 kind Secret을 준비합니다.")
+    parser = argparse.ArgumentParser(description="로컬 .env·PEM·마스터 키로 kind Secret을 준비합니다.")
     parser.add_argument("--env-file", type=Path, default=LOCAL_DIR / ".env")
     options = parser.parse_args()
 
     # 누락 파일·비밀번호·잘못된 키 쌍은 Secret 변경 전에 확인합니다.
     postgres = load_postgres_env(options.env_file)
     jwt_files = load_jwt_files()
+    encryption_file = load_encryption_file()
     resources = [
         secret_resource("postgres-env-secret", postgres),
         secret_resource("identity-env-secret", make_identity_env(postgres)),
         secret_resource("identity-jwt-secret", jwt_files),
+        secret_resource("identity-encryption-secret", encryption_file),
     ]
 
     # namespace는 Helm에서 먼저 준비합니다. 이 스크립트는 Secret만 관리합니다.
@@ -141,4 +152,4 @@ if __name__ == "__main__":
         main()
     except (OSError, RuntimeError, ValueError):
         # 예외 메시지에 외부 도구나 파서의 입력 원문이 섞일 수 있어 traceback은 출력하지 않습니다.
-        raise SystemExit("Secret 준비 실패: .env 필수 항목·PEM 키 쌍·kind 연결·namespace를 확인해 주세요.") from None
+        raise SystemExit("Secret 준비 실패: .env·PEM·로컬 마스터 키 파일·kind 연결·namespace를 확인해 주세요.") from None

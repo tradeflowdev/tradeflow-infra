@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# .env와 PEM 파일을 기준으로 로컬 kind의 Secret을 생성·갱신합니다.
+# .env·PEM·로컬 마스터 키 파일을 기준으로 kind의 Secret을 생성·갱신합니다.
 set -euo pipefail
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
