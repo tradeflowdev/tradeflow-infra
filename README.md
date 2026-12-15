@@ -186,9 +186,16 @@ bash local/prepare-kind-secrets.sh
 | Secret | 원본과 내용 |
 | --- | --- |
 | `postgres-env-secret` | `local/.env`에서 관리자 이름·기본 DB·비밀번호 9개만 선택 |
-| `identity-env-secret` | 같은 `.env`의 Identity 비밀번호로 `postgres:5432/tradeflow_identity` 접속 URL 생성. 다른 계정 비밀번호는 전달하지 않음 |
+| `identity-env-secret` | 같은 `.env`의 Identity DB 접속 URL과 Trading 전용 내부 인증값. 다른 계정 비밀번호는 전달하지 않음 |
 | `identity-jwt-secret` | `tradeflow-identity/.secrets/`의 개인키·공개키 PEM 파일 |
 | `identity-encryption-secret` | `tradeflow-identity/.secrets/upbit-master.key`의 로컬 마스터 키 |
+| `trading-live-env-secret` | 같은 `.env`의 실전 Trading DB 접속 URL·Identity 호출용 인증값·Asset 요청 검증용 인증값. 마스터 키·JWT 개인키는 전달하지 않음 |
+| `asset-live-env-secret` | 같은 `.env`의 실전 Asset DB 접속 URL·Trading 호출용 인증값만 전달. Identity 호출용 인증값·Upbit 키는 제외 |
+| `asset-live-jwt-secret` | Identity 원본 PEM에서 공개키 한 파일만 선택. 개인키는 Asset에 전달하지 않음 |
+
+내부 인증값 `TRADEFLOW_TRADING_IDENTITY_SERVICE_TOKEN`은 준비 스크립트가 `local/.env`에 처음 한 번 생성하고 이후 재사용합니다. 기존 비밀번호·주석은 보존하며 파일 권한을 `600`으로 설정합니다. 기존 인증값이 비어 있거나 형식이 잘못되면 자동 교체하지 않고 중단합니다. 이 값은 Identity에는 `TRADEFLOW_IDENTITY_TRADING_SERVICE_TOKEN`으로 공급하며 실전 Trading과 Identity에만 전달합니다. 모의 Trading·Asset·Strategy에는 공급하지 않습니다. 원본은 클러스터 Secret이 아닌 로컬 `.env`이며 원문은 Git·명령 인자·로그에 넣지 않습니다.
+
+Asset → Trading 인증값은 별도 `TRADEFLOW_ASSET_TRADING_SERVICE_TOKEN`으로 처음 한 번 생성·보존합니다. Trading에는 `TRADEFLOW_TRADING_ASSET_SERVICE_TOKEN`으로 공급하며 두 호출 경계의 값이 같으면 중단합니다. Asset에는 자신의 DB 계정과 Trading 호출 인증만 공급하고 실전 Trading의 DB·Identity 호출 권한은 주지 않습니다. 이 Secret을 생성해도 앱 배포나 Pod 재시작은 수행하지 않습니다.
 
 최초 한 번 `python3 ../tradeflow-identity/scripts/generate-local-master-key.py`로 로컬 마스터 키를 생성한 뒤 Secret 준비 명령을 실행합니다. 기존 키는 덮어쓰지 않습니다. Secret 준비 스크립트는 마스터 키가 없거나 길이가 잘못되면 중단하며 자동 재생성하지 않습니다. 키를 잃거나 교체하면 기존 Upbit 암호문을 복원할 수 없습니다.
 
@@ -215,7 +222,7 @@ helm upgrade --install postgres ./charts/postgres \
 
 ## kind Identity 직접 배포
 
-전체 배포 자동화는 보류하고 이미지 빌드·로드·배포는 직접 실행합니다. 배포 대상은 PostgreSQL과 Identity뿐입니다. Secret 준비는 위 스크립트를 사용합니다.
+전체 배포 자동화는 보류하고 이미지 빌드·로드·배포는 직접 실행합니다. TF-8에서 기존 PostgreSQL·Identity에 실전 Trading·Asset을 독립 release로 추가합니다. Secret 준비는 위 스크립트를 사용합니다.
 
 이미 배포된 kind 환경에 접속할 때는 infra 저장소에서 다음 명령으로 port-forward·Vite만 백그라운드 실행·종료할 수 있습니다.
 
@@ -224,7 +231,7 @@ make dev
 make clean
 ```
 
-`make dev` 후 http://localhost:5173 에 접속합니다. 로그와 PID는 Git에서 제외한 `.local-run/`에 저장합니다. `make clean`은 이 명령으로 실행한 두 프로세스만 종료하며 kind·Pod·DB·Secret은 유지합니다. 다른 터미널에서 직접 실행한 서버가 포트를 점유하면 먼저 해당 터미널에서 Ctrl+C로 종료합니다. 이미지 빌드·Secret 준비·Helm 배포는 이 명령에 포함하지 않습니다.
+`make dev` 후 http://localhost:5173 에 접속합니다. Identity는 로컬 8000, 실전 Asset은 사용자가 정한 8001로 port-forward하고 Vite가 `/auth`·`/assets/live`를 각각 전달합니다. Trading 내부 API는 호스트로 공개하지 않습니다. 로그와 PID는 Git에서 제외한 `.local-run/`에 저장합니다. `make clean`은 이 명령으로 실행한 두 port-forward와 Vite만 종료하며 kind·Pod·DB·Secret은 유지합니다. 다른 터미널에서 직접 실행한 서버가 포트를 점유하면 먼저 해당 터미널에서 Ctrl+C로 종료합니다. 이미지 빌드·Secret 준비·Helm 배포는 이 명령에 포함하지 않습니다.
 
 ```bash
 # Identity 저장소: Dockerfile로 로컬 이미지를 빌드합니다.
@@ -264,6 +271,25 @@ kubectl --context kind-tradeflow-local -n tradeflow port-forward service/identit
 포트 전달 명령을 실행한 동안 `http://localhost:8000/docs`로 접속합니다. Vite의 /auth 프록시도 로컬 8000 포트를 사용합니다. 또 같은 `local` 태그로 이미지를 다시 빌드·로드해도 Deployment 설정이 같으면 Pod가 자동 교체되지는 않습니다. 코드 변경 후 같은 태그를 재사용할 때는 배포 뒤 `kubectl --context kind-tradeflow-local -n tradeflow rollout restart deployment/identity`와 `rollout status deployment/identity`를 실행합니다.
 
 ## kind 이미지 준비와 리소스 이름
+
+### TF-8 실전 Trading·Asset 배포
+
+각 서비스 저장소에서 `docker build -t tradeflow-trading:local .`과 `docker build -t tradeflow-asset:local .`을 실행한 뒤 이미지를 kind에 로드합니다.
+
+```bash
+kind load docker-image tradeflow-trading:local tradeflow-asset:local --name tradeflow-local
+```
+
+Secret 준비 후 GitOps 저장소에서 독립 release로 설치합니다. 앱·Service 포트는 모두 기존 기본값 8000이며 호스트 포트를 추가 공개하지 않습니다.
+
+```bash
+helm upgrade --install trading-live ./charts/app -f ./values/local/trading-live.yaml \
+  --kube-context kind-tradeflow-local --namespace tradeflow --create-namespace --wait --timeout 180s
+helm upgrade --install asset-live ./charts/app -f ./values/local/asset-live.yaml \
+  --kube-context kind-tradeflow-local --namespace tradeflow --create-namespace --wait --timeout 180s
+```
+
+Trading에는 키 파일을 연결하지 않으며 Asset에는 `asset-live-jwt-secret`의 공개키만 연결합니다. 현재 두 서비스의 잔고 조회는 자체 DB에 쓰지 않아 마이그레이션을 실행하지 않습니다. DB를 사용하는 기능과 readiness는 해당 기능 구현 시 연결합니다. 이번 values는 생존 검사만 사용하며 자원 requests·limits는 미정 상태를 유지합니다. 동일 `local` 태그로 재배포하면 Identity와 같이 해당 Deployment를 별도로 `rollout restart`해야 합니다.
 
 Identity의 liveness probe는 Pod의 `http` 포트(8000)에 `/health/live`를 요청하며 DB 연결은 검사하지 않습니다. readiness는 `/health/ready`에서 별도 비동기 연결로 `SELECT 1`을 실행합니다. 성공 시 200, DB 오류나 1초 제한 시간 초과 시 503을 반환하며, DB 오류 원문·접속 주소는 응답에 포함하지 않습니다. 점검은 데이터 조회·스키마 검증이나 업무용 연결 풀의 가용성 검증을 대신하지 않습니다.
 

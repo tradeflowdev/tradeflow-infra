@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 로컬 브라우저 접속에 필요한 두 프로세스만 켜고 끕니다.
+# 로컬 브라우저 접속에 필요한 Identity·Asset port-forward와 Vite만 켜고 끕니다.
 set -euo pipefail
 umask 077
 
@@ -18,6 +18,7 @@ running() {
   command="$(ps -p "$pid" -o command=)" || return 1
   case "$name" in
     api) [[ "$command" == *"kubectl --context kind-tradeflow-local -n tradeflow port-forward service/identity 8000:8000"* ]] ;;
+    asset) [[ "$command" == *"kubectl --context kind-tradeflow-local -n tradeflow port-forward service/asset-live 8001:8000"* ]] ;;
     vite) [[ "$command" == *"$frontend_dir/node_modules/vite/bin/vite.js"* ]] ;;
   esac
 }
@@ -43,7 +44,7 @@ stop_process() {
 case "${1:-}" in
   start)
     # 직접 실행 중인 서버가 있으면 종료하지 않고 안내합니다.
-    for entry in api:8000 vite:5173; do
+    for entry in api:8000 asset:8001 vite:5173; do
       name="${entry%:*}"
       port="${entry#*:}"
       if ! running "$name" && lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; then
@@ -61,6 +62,12 @@ case "${1:-}" in
         > "$run_dir/api.log" 2>&1 < /dev/null &
       echo "$!" > "$run_dir/api.pid"
     fi
+    if ! running asset; then
+      # 사용자가 정한 로컬 8001 포트로 실전 Asset만 연결합니다. Trading 내부 API는 노출하지 않습니다.
+      nohup kubectl --context kind-tradeflow-local -n tradeflow port-forward service/asset-live 8001:8000 \
+        > "$run_dir/asset.log" 2>&1 < /dev/null &
+      echo "$!" > "$run_dir/asset.pid"
+    fi
     if ! running vite; then
       # npm run dev와 같은 Vite 서버입니다. 실제 서버 PID를 직접 관리합니다.
       cd "$frontend_dir"
@@ -68,9 +75,10 @@ case "${1:-}" in
         > "$run_dir/vite.log" 2>&1 < /dev/null &
       echo "$!" > "$run_dir/vite.pid"
     fi
-    # 두 서버가 응답하는지 확인한 뒤 성공을 표시합니다.
+    # 두 API와 Vite가 응답하는지 확인한 뒤 성공을 표시합니다.
     for _ in {1..50}; do
       if curl --max-time 1 -fsS http://127.0.0.1:8000/health/live >/dev/null 2>&1 && \
+         curl --max-time 1 -fsS http://127.0.0.1:8001/health/live >/dev/null 2>&1 && \
          curl --max-time 1 -fsS http://127.0.0.1:5173/ >/dev/null 2>&1; then
         printf '%s\n' '실행 완료: http://localhost:5173 (종료: make clean)'
         exit 0
@@ -79,11 +87,13 @@ case "${1:-}" in
     done
     printf '%s\n' '실행에 실패했습니다. tradeflow-infra/.local-run/*.log를 확인해 주세요.' >&2
     stop_process vite
+    stop_process asset
     stop_process api
     exit 1
     ;;
   stop)
     stop_process vite
+    stop_process asset
     stop_process api
     printf '%s\n' 'Vite·port-forward 종료 완료. kind·Pod·DB는 유지합니다.'
     ;;

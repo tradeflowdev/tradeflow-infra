@@ -18,6 +18,64 @@ spec.loader.exec_module(prepare)
 
 
 class SecretPreparationTests(unittest.TestCase):
+    def test_asset_authentication_is_separate_and_preserved(self):
+        """Asset 호출 인증은 Identity 호출 인증과 다르며 재실행에도 유지합니다."""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / '.env'
+            path.write_text('# existing\n')
+            identity = prepare.load_or_create_service_token(path)
+            asset = prepare.load_or_create_service_token(path, prepare.ASSET_TOKEN_NAME)
+            self.assertNotEqual(identity, asset)
+            self.assertEqual(prepare.load_or_create_service_token(path), identity)
+            self.assertEqual(prepare.load_or_create_service_token(path, prepare.ASSET_TOKEN_NAME), asset)
+        postgres = {name: 'other-secret' for name in prepare.PASSWORD_NAMES}
+        postgres['TRADEFLOW_ASSET_LIVE_DB_PASSWORD'] = 'asset @:/%'
+        values = prepare.make_asset_live_env(postgres, asset)
+        self.assertEqual(set(values), {'TRADEFLOW_ASSET_DATABASE_URL', prepare.ASSET_TOKEN_NAME})
+        url = urlsplit(values['TRADEFLOW_ASSET_DATABASE_URL'])
+        self.assertEqual(url.username, 'tradeflow_asset_live')
+        self.assertEqual(url.path, '/tradeflow_asset_live')
+        self.assertEqual(unquote(url.password), 'asset @:/%')
+        self.assertEqual(values[prepare.ASSET_TOKEN_NAME], asset)
+        self.assertNotIn('other-secret', str(values))
+
+    def test_service_token_is_created_once_without_rewriting_passwords(self):
+        """첫 생성과 재실행에서 비밀번호 원문·주석·서비스 인증값이 보존됩니다."""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / '.env'
+            original = "# keep-comment\nPASSWORD='keep ${LITERAL} @: value'"
+            path.write_text(original)
+            first = prepare.load_or_create_service_token(path)
+            after_first = path.read_text()
+            second = prepare.load_or_create_service_token(path)
+            self.assertEqual(first, second)
+            self.assertEqual(len(first), 43)
+            self.assertTrue(after_first.startswith(original + '\n'))
+            self.assertEqual(path.read_text(), after_first)
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+    def test_invalid_existing_service_token_is_not_replaced(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / '.env'
+            content = prepare.SERVICE_TOKEN_NAME + '=bad-value\n'
+            path.write_text(content)
+            with self.assertRaises(ValueError):
+                prepare.load_or_create_service_token(path)
+            self.assertEqual(path.read_text(), content)
+
+    def test_trading_secret_contains_only_live_database_and_service_token(self):
+        postgres = {name: 'private-other-password' for name in prepare.PASSWORD_NAMES}
+        postgres['TRADEFLOW_TRADING_LIVE_DB_PASSWORD'] = 'live @:/%'
+        token = 'test-service-token'
+        values = prepare.make_trading_live_env(postgres, token)
+        self.assertEqual(set(values), {'TRADEFLOW_TRADING_DATABASE_URL', prepare.SERVICE_TOKEN_NAME})
+        url = urlsplit(values['TRADEFLOW_TRADING_DATABASE_URL'])
+        self.assertEqual(url.username, 'tradeflow_trading_live')
+        self.assertEqual(url.path, '/tradeflow_trading_live')
+        self.assertEqual(unquote(url.password), 'live @:/%')
+        self.assertNotIn('private-other-password', str(values))
+        self.assertEqual(values[prepare.SERVICE_TOKEN_NAME], token)
+
     def test_dotenv_preserves_quoted_password_and_limits_keys(self):
         """공백·예약문자·달러가 든 비밀번호와 다른 서비스 설정을 구분합니다."""
         password = 'test @:#/%${UNCHANGED} value'

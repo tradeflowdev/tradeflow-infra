@@ -2,8 +2,13 @@
 
 import argparse
 import base64
+import fcntl
+from io import StringIO
 import json
+import os
 from pathlib import Path
+import re
+import secrets
 import subprocess
 from urllib.parse import quote
 
@@ -14,6 +19,8 @@ LOCAL_DIR = Path(__file__).resolve().parent
 IDENTITY_DIR = LOCAL_DIR.parent.parent / "tradeflow-identity"
 CONTEXT = "kind-tradeflow-local"
 NAMESPACE = "tradeflow"
+SERVICE_TOKEN_NAME = "TRADEFLOW_TRADING_IDENTITY_SERVICE_TOKEN"
+ASSET_TOKEN_NAME = "TRADEFLOW_ASSET_TRADING_SERVICE_TOKEN"
 PASSWORD_NAMES = (
     "POSTGRES_PASSWORD",
     "TRADEFLOW_IDENTITY_DB_PASSWORD",
@@ -58,6 +65,54 @@ def make_identity_env(postgres: dict[str, str]) -> dict[str, str]:
             f"postgresql+psycopg://tradeflow_identity:{password}"
             "@postgres:5432/tradeflow_identity"
         )
+    }
+
+
+def load_or_create_service_token(path: Path, name: str = SERVICE_TOKEN_NAME) -> str:
+    """원본 .env에 인증값이 없을 때 한 번 추가하고 기존 값·비밀번호는 그대로 유지합니다."""
+    # 파일 잠금으로 동시 실행에서도 서로 다른 인증값을 만들지 않습니다.
+    with path.open("r+", encoding="utf-8") as source:
+        fcntl.flock(source.fileno(), fcntl.LOCK_EX)
+        content = source.read()
+        values = dotenv_values(stream=StringIO(content), interpolate=False)
+        if name in values:
+            token = values[name]
+            if token is None or re.fullmatch(r"[A-Za-z0-9_-]{43,}", token) is None:
+                raise ValueError("서비스 인증값의 원본을 확인해 주세요. 기존 값을 자동 교체하지 않습니다.")
+            os.fchmod(source.fileno(), 0o600)
+            return token
+        token = secrets.token_urlsafe(32)
+        # 기존 파일을 다시 쓰지 않고 끝에 추가해 비밀번호·따옴표·주석을 보존합니다.
+        source.seek(0, os.SEEK_END)
+        source.write(("\n" if content and not content.endswith("\n") else "") +
+                     f"\n# 내부 서비스 전용 인증값 (자동 생성, 원문 공유 금지)\n{name}={token}\n")
+        os.fchmod(source.fileno(), 0o600)
+        source.flush()
+        os.fsync(source.fileno())
+        return token
+
+
+def make_trading_live_env(postgres: dict[str, str], token: str) -> dict[str, str]:
+    """실전 Trading의 DB 계정과 내부 인증값만 선택하고 다른 비밀값은 전달하지 않습니다."""
+    password = quote(postgres["TRADEFLOW_TRADING_LIVE_DB_PASSWORD"], safe="")
+    return {
+        "TRADEFLOW_TRADING_DATABASE_URL": (
+            f"postgresql+psycopg://tradeflow_trading_live:{password}"
+            "@postgres:5432/tradeflow_trading_live"
+        ),
+        SERVICE_TOKEN_NAME: token,
+    }
+
+
+def make_asset_live_env(postgres: dict[str, str], token: str) -> dict[str, str]:
+    """Asset에는 자신의 DB와 Trading 호출용 인증값만 전달합니다."""
+    password = quote(postgres["TRADEFLOW_ASSET_LIVE_DB_PASSWORD"], safe="")
+    return {
+        "TRADEFLOW_ASSET_DATABASE_URL": (
+            f"postgresql+psycopg://tradeflow_asset_live:{password}"
+            "@postgres:5432/tradeflow_asset_live"
+        ),
+        ASSET_TOKEN_NAME: token,
     }
 
 
@@ -133,11 +188,25 @@ def main() -> None:
     postgres = load_postgres_env(options.env_file)
     jwt_files = load_jwt_files()
     encryption_file = load_encryption_file()
+    service_token = load_or_create_service_token(options.env_file)
+    asset_token = load_or_create_service_token(options.env_file, ASSET_TOKEN_NAME)
+    if asset_token == service_token:
+        raise ValueError("서비스 간 인증값은 호출 경계별로 달라야 합니다.")
+    identity_env = make_identity_env(postgres) | {
+        "TRADEFLOW_IDENTITY_TRADING_SERVICE_TOKEN": service_token,
+    }
     resources = [
         secret_resource("postgres-env-secret", postgres),
-        secret_resource("identity-env-secret", make_identity_env(postgres)),
+        secret_resource("identity-env-secret", identity_env),
         secret_resource("identity-jwt-secret", jwt_files),
         secret_resource("identity-encryption-secret", encryption_file),
+        # 실전용 Secret입니다. 모의 Trading·Asset·Strategy에 이 인증값을 배포하지 않습니다.
+        secret_resource("trading-live-env-secret", make_trading_live_env(postgres, service_token) | {
+            "TRADEFLOW_TRADING_ASSET_SERVICE_TOKEN": asset_token,
+        }),
+        secret_resource("asset-live-env-secret", make_asset_live_env(postgres, asset_token)),
+        # Asset은 로그인 검증용 공개키만 받으며 개인키·Upbit 마스터 키는 전달하지 않습니다.
+        secret_resource("asset-live-jwt-secret", {"jwt-public.pem": jwt_files["jwt-public.pem"]}),
     ]
 
     # namespace는 Helm에서 먼저 준비합니다. 이 스크립트는 Secret만 관리합니다.
