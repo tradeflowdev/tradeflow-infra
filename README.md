@@ -295,6 +295,19 @@ PVC 이름 변경 시 기존 PV를 보존한 상태에서 새 이름의 PVC로 �
 
 ## 진행 상태
 
+### PR 검증 CI
+
+현재 Identity·Frontend·Infra·GitOps는 각각 `.github/workflows/ci.yml`로 main 대상 PR을 검사합니다. 일반 브랜치 push만으로는 실행하지 않으며 PR 생성·새 커밋 반영·재오픈 때 실행합니다. 작업 중에는 관련 테스트만 선별 실행하고 전체 검증은 PR에서 확인합니다.
+
+| 저장소 | PR 검사 |
+| --- | --- |
+| Identity | Runner 전용 PostgreSQL 16·테스트 JWT 키 준비 → Alembic → pytest 전체(기존 DB 통합 테스트 포함) |
+| Frontend | npm ci → npm test → TypeScript 검사·Vite 빌드 |
+| Infra | local/requirements.txt 설치 → Secret 준비 unittest |
+| GitOps | Helm v4.2.2로 Identity·PostgreSQL Chart lint·template |
+
+CI는 실제 `.env`·PEM·Upbit 키·AWS 인증정보 없이 동작하며 로컬 kind에 연결하지 않습니다. 이미지 빌드·배포는 아직 포함하지 않습니다. GitHub에서 PR의 Checks 결과를 확인하고 Merge합니다. 필수 검사·Merge 차단은 CI가 한 번 실행된 뒤 GitHub의 브랜치 보호 규칙에서 별도로 설정해야 합니다.
+
 kind에서 PostgreSQL과 Identity 배포·DB 연결을 확인했습니다. 이전 Compose 컨테이너·네트워크·DB 볼륨과 실행 파일은 제거했으며 kind의 PVC·DB는 유지합니다.
 
 로컬 저장소와 GitHub 원격 저장소를 연결했습니다. 프런트 인증과 kind의 Identity·PostgreSQL 연결을 확인했으며, 실행 방법은 `tradeflow-frontend/README.md`와 이 문서의 kind 실행 절에 정리되어 있습니다.
