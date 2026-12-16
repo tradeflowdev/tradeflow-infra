@@ -18,6 +18,17 @@ spec.loader.exec_module(prepare)
 
 
 class SecretPreparationTests(unittest.TestCase):
+    def test_localstack_token_is_selected_without_other_credentials(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / '.env'
+            path.write_text('LOCALSTACK_AUTH_TOKEN=ls-test-only\nPOSTGRES_PASSWORD=other-secret\n')
+            self.assertEqual(prepare.load_localstack_env(path), {'LOCALSTACK_AUTH_TOKEN': 'ls-test-only'})
+            path.write_text('POSTGRES_PASSWORD=other-secret\n')
+            self.assertEqual(prepare.load_localstack_env(path), {})
+            path.write_text('LOCALSTACK_AUTH_TOKEN=\n')
+            with self.assertRaises(ValueError):
+                prepare.load_localstack_env(path)
+
     def test_asset_authentication_is_separate_and_preserved(self):
         """Asset 호출 인증은 Identity 호출 인증과 다르며 재실행에도 유지합니다."""
         with tempfile.TemporaryDirectory() as directory:
