@@ -92,6 +92,17 @@ def load_or_create_service_token(path: Path, name: str = SERVICE_TOKEN_NAME) -> 
         return token
 
 
+def load_localstack_env(path: Path) -> dict[str, str]:
+    """계정 Auth Token은 LocalStack 전용으로만 선택하며 다른 Secret에 섞지 않습니다."""
+    values = dotenv_values(path, interpolate=False)
+    if "LOCALSTACK_AUTH_TOKEN" not in values:
+        return {}
+    token = values["LOCALSTACK_AUTH_TOKEN"]
+    if not token or any(char.isspace() for char in token):
+        raise ValueError("LocalStack 인증값을 확인해 주세요.")
+    return {"LOCALSTACK_AUTH_TOKEN": token}
+
+
 def make_trading_live_env(postgres: dict[str, str], token: str) -> dict[str, str]:
     """실전 Trading의 DB 계정과 내부 인증값만 선택하고 다른 비밀값은 전달하지 않습니다."""
     password = quote(postgres["TRADEFLOW_TRADING_LIVE_DB_PASSWORD"], safe="")
@@ -188,6 +199,7 @@ def main() -> None:
     postgres = load_postgres_env(options.env_file)
     jwt_files = load_jwt_files()
     encryption_file = load_encryption_file()
+    localstack_env = load_localstack_env(options.env_file)
     service_token = load_or_create_service_token(options.env_file)
     asset_token = load_or_create_service_token(options.env_file, ASSET_TOKEN_NAME)
     if asset_token == service_token:
@@ -208,6 +220,9 @@ def main() -> None:
         # Asset은 로그인 검증용 공개키만 받으며 개인키·Upbit 마스터 키는 전달하지 않습니다.
         secret_resource("asset-live-jwt-secret", {"jwt-public.pem": jwt_files["jwt-public.pem"]}),
     ]
+    # LocalStack 계정 토큰이 원본 파일에 있을 때만 전용 Secret을 준비합니다.
+    if localstack_env:
+        resources.append(secret_resource("localstack-auth-secret", localstack_env))
 
     # namespace는 Helm에서 먼저 준비합니다. 이 스크립트는 Secret만 관리합니다.
     run(["kubectl", "--context", CONTEXT, "get", "namespace", NAMESPACE, "-o", "name"])

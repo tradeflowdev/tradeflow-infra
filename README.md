@@ -86,9 +86,28 @@ TradeFlow/
 
 최초 설정에서만 infra 저장소의 `local/.env.example`을 `local/.env`로 복사하고 비밀번호를 채웁니다. 기존 환경의 파일은 덮어쓰지 않습니다. 아래의 kind Secret 준비와 직접 배포 절을 순서대로 진행합니다.
 
+필요 도구는 Docker Desktop, kind, kubectl, Helm, Python 3.12, Node.js 26입니다. Docker Desktop을 실행하고, 기존 클러스터가 없을 때만 `kind create cluster --name tradeflow-local`을 실행합니다. 기존 클러스터를 삭제·재생성하면 로컬 DB 데이터가 사라질 수 있습니다.
+
 ```bash
-cp local/.env.example local/.env
+# Infra 저장소에서 실행합니다. 기존 환경 파일은 보존합니다.
+test -e local/.env || cp local/.env.example local/.env
+chmod 600 local/.env
+python3 -m venv .venv
+.venv/bin/python -m pip install -r local/requirements.txt
 ```
+
+`local/.env`의 DB 비밀번호를 채우고, LocalStack 계정에서 발급받은 Personal Auth Token을 `LOCALSTACK_AUTH_TOKEN=발급받은_값`으로 입력합니다. 토큰 원문은 Git·Helm values·이미지에 넣지 않습니다. LocalStack 계정 인증 토큰과 boto3가 로컬 API에 사용하는 테스트용 AWS 자격증명은 서로 다른 값입니다.
+
+기존 환경을 이전하는 경우 안전하게 전달받은 JWT 파일 두 개를 `tradeflow-identity/.secrets/jwt-private.pem`, `jwt-public.pem`에 함께 배치합니다. 개인키는 `chmod 600`으로 제한하고 일치하는 키 쌍을 사용합니다. 완전히 새 환경이면 Secret 준비 스크립트가 두 파일이 모두 없을 때만 생성합니다. 한 파일만 있거나 키 쌍이 다르면 중단합니다.
+
+기존 DB의 Upbit 암호문을 유지한다면 같은 `.secrets/upbit-master.key`와 원래 DB 비밀번호도 복원해야 합니다. 새 마스터 키로 기존 암호문을 복호화할 수 없습니다. 신규 DB 환경에서만 아래 생성 명령을 사용합니다.
+
+```bash
+python3 ../tradeflow-identity/scripts/generate-local-master-key.py
+bash local/prepare-kind-postgres-image.sh
+```
+
+이후 아래의 **kind Secret 준비** 절에 따라 GitOps에서 PostgreSQL release·namespace를 만들고 Infra의 `bash local/prepare-kind-secrets.sh`를 실행합니다. DB 시작을 확인한 다음 Identity, Trading·Asset, LocalStack의 이미지 준비·Helm 배포 절을 순서대로 진행합니다. 프런트 저장소에서 `npm ci` 후 Infra에서 `make dev`를 실행하면 브라우저로 접속할 수 있습니다. `make dev`는 최초 배포 명령을 대신하지 않습니다.
 
 ### 서비스 DB와 모의·실전 분리
 
@@ -124,7 +143,7 @@ TRADEFLOW_TRADING_ENV_FILE=.env.live .venv/bin/alembic current
 TRADEFLOW_ASSET_ENV_FILE=.env.live .venv/bin/alembic current
 ```
 
-컨테이너에서는 해당 환경의 `MODE`와 `DATABASE_URL`만 전달합니다. 현재 kind는 PostgreSQL·Identity만 실행하며, 모의·실전 API와 Worker 배포는 각 기능을 구현할 때 추가합니다. 서비스 DB가 분리되어 있어도 PostgreSQL 서버의 장애·자원은 공유합니다.
+컨테이너에서는 해당 환경의 `MODE`와 `DATABASE_URL`만 전달합니다. 현재 kind는 PostgreSQL·Identity·실전 Trading·실전 Asset을 실행하며, 추가 API와 Worker 배포는 각 기능을 구현할 때 추가합니다. 서비스 DB가 분리되어 있어도 PostgreSQL 서버의 장애·자원은 공유합니다.
 
 모의 Asset DB에는 `tradeflow-asset/alembic/versions/0001_create_accounts_and_cash_transfers.py`로 `accounts`와 `cash_transfers`를 적용했습니다. 실제 회원 계좌·입출금 처리는 이후 API에서 연결하며, 실전 Asset DB에는 아직 적용하지 않았습니다.
 
@@ -191,6 +210,7 @@ bash local/prepare-kind-secrets.sh
 | `identity-encryption-secret` | `tradeflow-identity/.secrets/upbit-master.key`의 로컬 마스터 키 |
 | `trading-live-env-secret` | 같은 `.env`의 실전 Trading DB 접속 URL·Identity 호출용 인증값·Asset 요청 검증용 인증값. 마스터 키·JWT 개인키는 전달하지 않음 |
 | `asset-live-env-secret` | 같은 `.env`의 실전 Asset DB 접속 URL·Trading 호출용 인증값만 전달. Identity 호출용 인증값·Upbit 키는 제외 |
+| `localstack-auth-secret` | `local/.env`의 `LOCALSTACK_AUTH_TOKEN`만 선택 |
 | `asset-live-jwt-secret` | Identity 원본 PEM에서 공개키 한 파일만 선택. 개인키는 Asset에 전달하지 않음 |
 
 내부 인증값 `TRADEFLOW_TRADING_IDENTITY_SERVICE_TOKEN`은 준비 스크립트가 `local/.env`에 처음 한 번 생성하고 이후 재사용합니다. 기존 비밀번호·주석은 보존하며 파일 권한을 `600`으로 설정합니다. 기존 인증값이 비어 있거나 형식이 잘못되면 자동 교체하지 않고 중단합니다. 이 값은 Identity에는 `TRADEFLOW_IDENTITY_TRADING_SERVICE_TOKEN`으로 공급하며 실전 Trading과 Identity에만 전달합니다. 모의 Trading·Asset·Strategy에는 공급하지 않습니다. 원본은 클러스터 Secret이 아닌 로컬 `.env`이며 원문은 Git·명령 인자·로그에 넣지 않습니다.
@@ -271,6 +291,48 @@ kubectl --context kind-tradeflow-local -n tradeflow port-forward service/identit
 포트 전달 명령을 실행한 동안 `http://localhost:8000/docs`로 접속합니다. Vite의 /auth 프록시도 로컬 8000 포트를 사용합니다. 또 같은 `local` 태그로 이미지를 다시 빌드·로드해도 Deployment 설정이 같으면 Pod가 자동 교체되지는 않습니다. 코드 변경 후 같은 태그를 재사용할 때는 배포 뒤 `kubectl --context kind-tradeflow-local -n tradeflow rollout restart deployment/identity`와 `rollout status deployment/identity`를 실행합니다.
 
 ## kind 이미지 준비와 리소스 이름
+
+### TF-10 로컬 SQS 환경
+
+LocalStack은 Python 앱 안에서 실행하는 라이브러리가 아니라 AWS API를 제공하는 별도 로컬 서버입니다. 앱/검증 도구는 boto3로 요청합니다. 사용자가 제공한 Personal Auth Token을 사용하는 공식 `2026.11.3` 이미지에 프로젝트 이름을 붙여 사용합니다. 토큰은 `local/.env` → Secret 준비 스크립트 → `localstack-auth-secret`으로 공급합니다. 이미지 빌드 전에 환경 파일을 준비하고 `bash local/prepare-kind-secrets.sh`를 실행합니다.
+
+Infra 저장소에서 이미지를 준비한 뒤 GitOps 저장소의 독립 Chart로 배포합니다.
+
+```bash
+bash local/prepare-kind-localstack-image.sh
+```
+
+```bash
+helm upgrade --install localstack ./charts/localstack -f ./values/local/localstack.yaml \
+  --kube-context kind-tradeflow-local --namespace tradeflow --create-namespace --wait --timeout 180s
+kubectl --context kind-tradeflow-local -n tradeflow port-forward service/localstack 4566:4566
+```
+
+사용자와 결정한 구성은 Pod 1개·ClusterIP/컨테이너 포트 4566·전용 `localstack-data-pvc` 1Gi·CPU/메모리 requests/limits 미지정입니다. Docker 소켓과 실제 AWS 자격증명은 연결하지 않고 SQS만 실행합니다.
+
+**무료 로컬 환경은 LocalStack 프로세스/Pod 재시작 시 큐와 미처리 메시지가 초기화됩니다.** PVC는 기존 데이터를 삭제하지 않고 인증 캐시 등에 유지하지만 메시지 보존을 보장하지 않습니다. `PERSISTENCE=0`을 명시하고 공식 ready.d 시작 훅으로 아래 검증용 큐 4개를 매번 생성합니다. 같은 실행에서 훅을 다시 실행해도 기존 큐를 삭제하거나 메시지를 발행하지 않습니다.
+
+| 종류 | 검증 큐 | DLQ |
+| --- | --- | --- |
+| Standard | `tf10-check-standard` | `tf10-check-standard-dlq` |
+| FIFO | `tf10-check-fifo.fifo` | `tf10-check-fifo-dlq.fifo` |
+
+이 큐는 실제 주문/정산용이 아닙니다. Visibility Timeout 2초·최대 수신 횟수 3회는 기존 TF-10 검증용 값입니다. 시작 훅이 모든 큐를 생성해야 readiness가 성공하며, 훅 변경 시 체크섬으로 Pod를 교체합니다. 별도 생성 명령 없이 Helm 배포·재시작만으로 검증 큐가 준비됩니다. 실제 업무 큐 이름·모드 분리·재시도 수치는 메시지 계약 구현 단계에서 결정합니다.
+
+[공식 Persistence 문서](https://docs.localstack.cloud/aws/developer-tools/snapshots/persistence/)는 Base·Ultimate 지원을 명시합니다. Personal Auth Token 발급만으로 Persistence가 활성화되지 않습니다. 현재 무료 라이선스에서 Standard/FIFO 송수신·삭제·재전달·DLQ 이동을 검증했습니다. 시작 훅 반복 시 기존 메시지가 유지되고, 실제 Pod 재시작 후에는 4개 큐가 자동 생성·기존 메시지가 초기화되며 1/1 Ready로 복귀하는 것을 확인했습니다. 이 구성은 AWS의 IAM·가용성·메시지 내구성 검증을 대신하지 않습니다.
+
+후속 Outbox 작업에서는 로컬 메시지 초기화를 고려한 복구를 별도로 검증합니다. **이미 SQS 발행 성공으로 기록된 이벤트는 큐가 초기화됐다고 자동 재발행되지 않습니다.** 소비 완료 확인·재조정 또는 명시적 재발행이 필요한지 해당 업무 계약에서 정해야 하며, Outbox 도입만으로 발행 후 로컬 유실까지 복구된다고 가정하지 않습니다.
+
+위 port-forward를 실행한 상태에서 Infra 저장소의 검증 도구를 사용합니다. `.venv`는 `python3 -m venv .venv`와 `.venv/bin/python -m pip install -r local/requirements.txt`로 준비합니다.
+
+```bash
+.venv/bin/python local/check-sqs.py --endpoint-url http://127.0.0.1:4566 --queue-type standard --deadline-seconds 30
+.venv/bin/python local/check-sqs.py --endpoint-url http://127.0.0.1:4566 --queue-type fifo --deadline-seconds 30
+```
+
+이 도구는 고유 이름의 임시 Queue·DLQ만 생성해 발행/수신/삭제·미삭제 메시지 재전달·DLQ 이동을 검증하고 정리합니다. 임시 Queue의 Visibility Timeout 2초·최대 수신 횟수 3회는 검증 전용 값이며 실제 업무 Queue 설정이 아닙니다. 실제 AWS 주소와 URL 내 인증정보를 거절하고 테스트용 자격증명을 명시합니다. `local/local_sqs.py`는 이 검증 도구용이며 서비스가 공유할 업무 메시징 SDK는 추후 common 패키지에서 관리합니다.
+
+TF-10은 SNS·Outbox/Inbox·실제 주문 Worker를 구현하지 않습니다. SNS는 초기 범위에서 제외하고 필요 시 재검토합니다. `make dev/clean`의 기존 Identity·Asset·Vite 범위는 유지하며 LocalStack port-forward는 위 명령으로 별도 실행합니다.
 
 ### TF-8 실전 Trading·Asset 배포
 
