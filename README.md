@@ -401,3 +401,9 @@ kind에서 PostgreSQL과 Identity 배포·DB 연결을 확인했습니다. 이�
 로컬 저장소와 GitHub 원격 저장소를 연결했습니다. 프런트 인증과 kind의 Identity·PostgreSQL 연결을 확인했으며, 실행 방법은 `tradeflow-frontend/README.md`와 이 문서의 kind 실행 절에 정리되어 있습니다.
 
 백엔드 API와 DB, 컨테이너, Terraform, 배포 선언은 각 단계를 확인하며 추가합니다.
+
+### TF-18 자금 API 서비스 인증
+
+Secret 준비 스크립트는 local/.env에 TRADEFLOW_ASSET_FUNDING_STRATEGY_TOKEN과 TRADEFLOW_ASSET_FUNDING_TRADING_TOKEN을 최초 한 번 생성·보존합니다. 두 값은 기존 서비스 토큰과 달라야 하며 .env는 Git 제외·권한600을 유지합니다. 배정용 토큰은 현재 Asset 검증용으로만 공급하고 Strategy 실행/배포는 아직 연결하지 않습니다. 예약용은 Asset 검증용과 Trading 호출용 TRADEFLOW_TRADING_FUNDING_SERVICE_TOKEN으로 각각 공급합니다. 사용자 JWT나 조회용 토큰에 쓰기 권한을 추가하지 않습니다.
+
+기존 local/prepare-kind-secrets.sh 명령을 재실행한 뒤 새 앱 이미지와 values로 배포해야 실행 Pod에 반영됩니다. 토큰 원문은 문서·PR·터미널에 출력하지 않습니다. 이 토큰은 애플리케이션 서비스 인증이며 LocalStack Personal Auth Token과 무관합니다.

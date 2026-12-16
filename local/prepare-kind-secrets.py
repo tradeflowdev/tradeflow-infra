@@ -202,7 +202,9 @@ def main() -> None:
     localstack_env = load_localstack_env(options.env_file)
     service_token = load_or_create_service_token(options.env_file)
     asset_token = load_or_create_service_token(options.env_file, ASSET_TOKEN_NAME)
-    if asset_token == service_token:
+    funding_strategy = load_or_create_service_token(options.env_file, "TRADEFLOW_ASSET_FUNDING_STRATEGY_TOKEN")
+    funding_trading = load_or_create_service_token(options.env_file, "TRADEFLOW_ASSET_FUNDING_TRADING_TOKEN")
+    if len({asset_token, service_token, funding_strategy, funding_trading}) != 4:
         raise ValueError("서비스 간 인증값은 호출 경계별로 달라야 합니다.")
     identity_env = make_identity_env(postgres) | {
         "TRADEFLOW_IDENTITY_TRADING_SERVICE_TOKEN": service_token,
@@ -215,8 +217,12 @@ def main() -> None:
         # 실전용 Secret입니다. 모의 Trading·Asset·Strategy에 이 인증값을 배포하지 않습니다.
         secret_resource("trading-live-env-secret", make_trading_live_env(postgres, service_token) | {
             "TRADEFLOW_TRADING_ASSET_SERVICE_TOKEN": asset_token,
+            "TRADEFLOW_TRADING_FUNDING_SERVICE_TOKEN": funding_trading,
         }),
-        secret_resource("asset-live-env-secret", make_asset_live_env(postgres, asset_token)),
+        secret_resource("asset-live-env-secret", make_asset_live_env(postgres, asset_token) | {
+            "TRADEFLOW_ASSET_FUNDING_STRATEGY_TOKEN": funding_strategy,
+            "TRADEFLOW_ASSET_FUNDING_TRADING_TOKEN": funding_trading,
+        }),
         # Asset은 로그인 검증용 공개키만 받으며 개인키·Upbit 마스터 키는 전달하지 않습니다.
         secret_resource("asset-live-jwt-secret", {"jwt-public.pem": jwt_files["jwt-public.pem"]}),
     ]
