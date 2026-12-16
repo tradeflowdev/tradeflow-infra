@@ -127,6 +127,15 @@ def make_asset_live_env(postgres: dict[str, str], token: str) -> dict[str, str]:
     }
 
 
+
+def make_strategy_live_env(postgres: dict[str, str]) -> dict[str, str]:
+    """공개 시세만 읽는 실전 Strategy에는 자신의 DB 연결 정보만 공급합니다."""
+    password = quote(postgres["TRADEFLOW_STRATEGY_LIVE_DB_PASSWORD"], safe="")
+    return {"TRADEFLOW_STRATEGY_DATABASE_URL": (
+        f"postgresql+psycopg://tradeflow_strategy_live:{password}@postgres:5432/tradeflow_strategy_live"
+    )}
+
+
 def load_jwt_files() -> dict[str, bytes]:
     """기존 키는 유지하고, 두 파일이 모두 없을 때만 개발용 키 쌍을 생성합니다."""
     private_path = IDENTITY_DIR / ".secrets/jwt-private.pem"
@@ -209,7 +218,11 @@ def main() -> None:
     identity_env = make_identity_env(postgres) | {
         "TRADEFLOW_IDENTITY_TRADING_SERVICE_TOKEN": service_token,
     }
+    strategy_env = make_strategy_live_env(postgres)
     resources = [
+        # API와 Worker는 같은 서비스 DB를 쓰되 release별 Secret 이름을 유지합니다.
+        secret_resource("strategy-live-env-secret", strategy_env),
+        secret_resource("strategy-market-live-env-secret", strategy_env),
         secret_resource("postgres-env-secret", postgres),
         secret_resource("identity-env-secret", identity_env),
         secret_resource("identity-jwt-secret", jwt_files),
