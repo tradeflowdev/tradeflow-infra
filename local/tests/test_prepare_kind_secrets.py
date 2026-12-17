@@ -29,6 +29,18 @@ class SecretPreparationTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 prepare.load_localstack_env(path)
 
+    def test_strategy_market_worker_receives_only_own_database(self):
+        """공개 시세 수집에는 다른 서비스 인증값이나 Upbit 키를 공급하지 않습니다."""
+        postgres = {name: 'unrelated-secret' for name in prepare.PASSWORD_NAMES}
+        postgres['TRADEFLOW_STRATEGY_LIVE_DB_PASSWORD'] = 'strategy @:/%'
+        values = prepare.make_strategy_live_env(postgres)
+        self.assertEqual(set(values), {'TRADEFLOW_STRATEGY_DATABASE_URL'})
+        url = urlsplit(values['TRADEFLOW_STRATEGY_DATABASE_URL'])
+        self.assertEqual(url.username, 'tradeflow_strategy_live')
+        self.assertEqual(url.path, '/tradeflow_strategy_live')
+        self.assertEqual(unquote(url.password), 'strategy @:/%')
+        self.assertNotIn('unrelated-secret', str(values))
+
     def test_asset_authentication_is_separate_and_preserved(self):
         """Asset 호출 인증은 Identity 호출 인증과 다르며 재실행에도 유지합니다."""
         with tempfile.TemporaryDirectory() as directory:

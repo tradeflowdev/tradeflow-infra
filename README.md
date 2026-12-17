@@ -407,3 +407,9 @@ kind에서 PostgreSQL과 Identity 배포·DB 연결을 확인했습니다. 이�
 Secret 준비 스크립트는 local/.env에 TRADEFLOW_ASSET_FUNDING_STRATEGY_TOKEN과 TRADEFLOW_ASSET_FUNDING_TRADING_TOKEN을 최초 한 번 생성·보존합니다. 두 값은 기존 서비스 토큰과 달라야 하며 .env는 Git 제외·권한600을 유지합니다. 배정용 토큰은 현재 Asset 검증용으로만 공급하고 Strategy 실행/배포는 아직 연결하지 않습니다. 예약용은 Asset 검증용과 Trading 호출용 TRADEFLOW_TRADING_FUNDING_SERVICE_TOKEN으로 각각 공급합니다. 사용자 JWT나 조회용 토큰에 쓰기 권한을 추가하지 않습니다.
 
 기존 local/prepare-kind-secrets.sh 명령을 재실행한 뒤 새 앱 이미지와 values로 배포해야 실행 Pod에 반영됩니다. 토큰 원문은 문서·PR·터미널에 출력하지 않습니다. 이 토큰은 애플리케이션 서비스 인증이며 LocalStack Personal Auth Token과 무관합니다.
+
+### TF-20 실전 Strategy 공개 시세 수집
+
+기존 local/.env의 TRADEFLOW_STRATEGY_LIVE_DB_PASSWORD를 사용해 준비 스크립트가 strategy-live-env-secret과 strategy-market-live-env-secret을 생성합니다. 두 Secret은 같은 서비스 DB의 연결 정보만 포함하며 Identity·Upbit 키·LocalStack 토큰·다른 서비스 호출 토큰을 공급하지 않습니다. API와 Worker가 별도 release라 Secret 이름도 release별로 관리합니다.
+
+기존 prepare-kind-secrets.sh를 실행한 뒤 Strategy 이미지를 빌드·kind 로드하고 GitOps의 strategy-live(API/migration)를 먼저, strategy-market-live(수집 Worker)를 다음에 배포합니다. 추가 호스트 port-forward는 없고 make dev/clean 범위도 바꾸지 않습니다. 조회 UI와 사용자 전략별 구독 API는 아직 연결하지 않았습니다.
