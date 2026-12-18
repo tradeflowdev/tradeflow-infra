@@ -4,7 +4,7 @@
 # make -C로 실행해도 스크립트 위치를 올바르게 찾습니다.
 INFRA_DIR := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 
-# Identity·Asset의 port-forward와 Vite를 백그라운드로 실행합니다. 로그·PID는 .local-run에 저장합니다.
+# Identity·Asset·Strategy의 port-forward와 Vite를 백그라운드로 실행합니다. 로그·PID는 .local-run에 저장합니다.
 dev:
 	@bash "$(INFRA_DIR)local/dev.sh" start
 
